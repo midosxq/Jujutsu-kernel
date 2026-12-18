@@ -71,9 +71,11 @@ jobs:
           echo "# CONFIG_STRICT_MODULE_RWX is not set" >> "$DEFCONFIG"
           echo "# CONFIG_DEBUG_RODATA is not set" >> "$DEFCONFIG"
 
-          # 3. Aktifkan Framebuffer Console (verbose boot text di layar)
+          # 3. Aktifkan Framebuffer Console, Logo Tux, & CMDLINE_EXTEND
           sed -i 's/# CONFIG_FRAMEBUFFER_CONSOLE is not set/CONFIG_FRAMEBUFFER_CONSOLE=y/' "$DEFCONFIG"
           sed -i 's/# CONFIG_FRAMEBUFFER_CONSOLE_DETECT_PRIMARY is not set/CONFIG_FRAMEBUFFER_CONSOLE_DETECT_PRIMARY=y/' "$DEFCONFIG"
+          sed -i 's/# CONFIG_LOGO is not set/CONFIG_LOGO=y/' "$DEFCONFIG"
+          sed -i 's/# CONFIG_LOGO_LINUX_CLUT224 is not set/CONFIG_LOGO_LINUX_CLUT224=y/' "$DEFCONFIG"
           cat << 'EOF' >> "$DEFCONFIG"
           CONFIG_VT=y
           CONFIG_VT_CONSOLE=y
@@ -83,9 +85,29 @@ jobs:
           CONFIG_FONT_SUPPORT=y
           CONFIG_FONTS=y
           CONFIG_FONT_8x16=y
+          CONFIG_LOGO=y
+          CONFIG_LOGO_LINUX_CLUT224=y
+          CONFIG_CMDLINE="console=tty0 fbcon=map:0 loglevel=8 ignore_loglevel"
+          CONFIG_CMDLINE_EXTEND=y
           EOF
 
-          # 4. FORCE BYPASS mark_rodata_ro() langsung di source ARM64
+          # 4. Batasi logo Tux maksimal 4 (ganti angka 4 ke 2 kalau mau 2 Tux)
+          python3 -c '
+          path = "drivers/video/fbdev/core/fbmem.c"
+          with open(path, "r") as f:
+              content = f.read()
+          old = "fb_do_show_logo(info, &image, rotate, num);"
+          new = "fb_do_show_logo(info, &image, rotate, (num > 4) ? 4 : num);"
+          if old in content:
+              content = content.replace(old, new)
+              with open(path, "w") as f:
+                  f.write(content)
+              print("SUCCESS: Logo Tux dibatasi maksimal 4!")
+          else:
+              print("WARN: Baris fb_do_show_logo tidak ditemukan")
+          '
+
+          # 5. FORCE BYPASS mark_rodata_ro() langsung di source ARM64
           python3 -c '
           path = "arch/arm64/mm/mmu.c"
           with open(path, "r") as f:
@@ -104,10 +126,10 @@ jobs:
                   f.write(content)
           '
 
-          # 5. Comment panggilan simple_lmk_mm_freed di kernel/fork.c
+          # 6. Comment panggilan simple_lmk_mm_freed di kernel/fork.c
           sed -i 's/simple_lmk_mm_freed(mm);/\/\/ simple_lmk_mm_freed(mm);/g' kernel/fork.c
 
-          # 6. Stub totalram_pages & reclaim_pages_from_list
+          # 7. Stub totalram_pages & reclaim_pages_from_list
           cat << 'EOF' > kernel/compat_fix.c
           #include <linux/export.h>
           #include <linux/mm.h>
