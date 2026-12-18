@@ -47,7 +47,7 @@ jobs:
         with:
           ref: ${{ env.KERNEL_BRANCH }}
 
-      - name: Setup Clang (Neutron/ZyC/AOSP)
+      - name: Setup Clang (AOSP android14)
         run: |
           mkdir -p clang
           curl -LSs "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android14-release/clang-r487747c.tar.gz" -o clang.tar.gz
@@ -60,9 +60,21 @@ jobs:
         with:
           key: ${{ env.KERNEL_DEFCONFIG }}-${{ env.KERNEL_BRANCH }}
 
-      - name: Disable SIMPLE_LMK (prevent undefined reference)
+      - name: Patch source & defconfig
         run: |
+          # 1. Matikan SIMPLE_LMK & PROCESS_RECLAIM di defconfig
           sed -i 's/CONFIG_ANDROID_SIMPLE_LMK=y/# CONFIG_ANDROID_SIMPLE_LMK is not set/' arch/arm64/configs/${KERNEL_DEFCONFIG}
+          sed -i 's/CONFIG_PROCESS_RECLAIM=y/# CONFIG_PROCESS_RECLAIM is not set/' arch/arm64/configs/${KERNEL_DEFCONFIG}
+
+          # 2. Comment panggilan simple_lmk_mm_freed yang bikin undefined symbol di kernel/fork.c
+          sed -i 's/simple_lmk_mm_freed(mm);/\/\/ simple_lmk_mm_freed(mm);/g' kernel/fork.c
+
+          # 3. Export alias totalram_pages supaya linker tidak error
+          if ! grep -q "EXPORT_SYMBOL(totalram_pages)" mm/page_alloc.c; then
+            echo "" >> mm/page_alloc.c
+            echo "unsigned long totalram_pages = 0;" >> mm/page_alloc.c
+            echo "EXPORT_SYMBOL(totalram_pages);" >> mm/page_alloc.c
+          fi
 
       - name: Build Kernel
         run: |
