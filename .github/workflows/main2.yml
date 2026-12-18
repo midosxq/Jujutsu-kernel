@@ -61,10 +61,16 @@ jobs:
           sed -i 's/CONFIG_ANDROID_SIMPLE_LMK=y/# CONFIG_ANDROID_SIMPLE_LMK is not set/' arch/arm64/configs/${KERNEL_DEFCONFIG}
           sed -i 's/CONFIG_PROCESS_RECLAIM=y/# CONFIG_PROCESS_RECLAIM is not set/' arch/arm64/configs/${KERNEL_DEFCONFIG}
 
-          # 2. Comment panggilan simple_lmk_mm_freed di kernel/fork.c
+          # 2. FIX CRASH "Unable to handle kernel write to read-only memory"
+          sed -i 's/CONFIG_STRICT_KERNEL_RWX=y/# CONFIG_STRICT_KERNEL_RWX is not set/' arch/arm64/configs/${KERNEL_DEFCONFIG}
+          echo "# CONFIG_STRICT_KERNEL_RWX is not set" >> arch/arm64/configs/${KERNEL_DEFCONFIG}
+          echo "# CONFIG_STRICT_MODULE_RWX is not set" >> arch/arm64/configs/${KERNEL_DEFCONFIG}
+          echo "# CONFIG_DEBUG_RODATA is not set" >> arch/arm64/configs/${KERNEL_DEFCONFIG}
+
+          # 3. Comment panggilan simple_lmk_mm_freed di kernel/fork.c
           sed -i 's/simple_lmk_mm_freed(mm);/\/\/ simple_lmk_mm_freed(mm);/g' kernel/fork.c
 
-          # 3. Buat file stub baru supaya totalram_pages & reclaim_pages_from_list PASTI ter-compile
+          # 4. Stub totalram_pages & reclaim_pages_from_list supaya linker tidak error
           cat << 'EOF' > kernel/compat_fix.c
           #include <linux/export.h>
           #include <linux/mm.h>
@@ -79,7 +85,7 @@ jobs:
           EXPORT_SYMBOL(reclaim_pages_from_list);
           EOF
 
-          # 4. Daftarkan compat_fix.o ke kernel/Makefile agar ikut ter-link ke vmlinux
+          # 5. Daftarkan compat_fix.o ke kernel/Makefile
           if ! grep -q "compat_fix.o" kernel/Makefile; then
             echo "obj-y += compat_fix.o" >> kernel/Makefile
           fi
