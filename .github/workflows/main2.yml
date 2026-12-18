@@ -57,20 +57,39 @@ jobs:
 
       - name: Patch source & defconfig
         run: |
-          # 1. Matikan SIMPLE_LMK & PROCESS_RECLAIM di defconfig
+          # 1. Matikan SIMPLE_LMK & PROCESS_RECLAIM
           sed -i 's/CONFIG_ANDROID_SIMPLE_LMK=y/# CONFIG_ANDROID_SIMPLE_LMK is not set/' arch/arm64/configs/${KERNEL_DEFCONFIG}
           sed -i 's/CONFIG_PROCESS_RECLAIM=y/# CONFIG_PROCESS_RECLAIM is not set/' arch/arm64/configs/${KERNEL_DEFCONFIG}
 
-          # 2. FIX CRASH "Unable to handle kernel write to read-only memory"
+          # 2. Matikan proteksi RO di defconfig
           sed -i 's/CONFIG_STRICT_KERNEL_RWX=y/# CONFIG_STRICT_KERNEL_RWX is not set/' arch/arm64/configs/${KERNEL_DEFCONFIG}
           echo "# CONFIG_STRICT_KERNEL_RWX is not set" >> arch/arm64/configs/${KERNEL_DEFCONFIG}
           echo "# CONFIG_STRICT_MODULE_RWX is not set" >> arch/arm64/configs/${KERNEL_DEFCONFIG}
           echo "# CONFIG_DEBUG_RODATA is not set" >> arch/arm64/configs/${KERNEL_DEFCONFIG}
 
-          # 3. Comment panggilan simple_lmk_mm_freed di kernel/fork.c
+          # 3. FORCE BYPASS mark_rodata_ro() langsung di source ARM64 (fix mutlak crash write to RO)
+          python3 -c '
+          path = "arch/arm64/mm/mmu.c"
+          with open(path, "r") as f:
+              content = f.read()
+          target = "void mark_rodata_ro(void)\n{"
+          replacement = "void mark_rodata_ro(void)\n{\n\treturn;"
+          if target in content:
+              content = content.replace(target, replacement, 1)
+              with open(path, "w") as f:
+                  f.write(content)
+              print("SUCCESS: mark_rodata_ro() bypassed!")
+          else:
+              print("WARN: pattern not found, checking alternative...")
+              content = content.replace("void mark_rodata_ro(void)", "void mark_rodata_ro(void)\n{\n\treturn;\n}\nstatic void __unused mark_rodata_ro_orig(void)", 1)
+              with open(path, "w") as f:
+                  f.write(content)
+          '
+
+          # 4. Comment panggilan simple_lmk_mm_freed di kernel/fork.c
           sed -i 's/simple_lmk_mm_freed(mm);/\/\/ simple_lmk_mm_freed(mm);/g' kernel/fork.c
 
-          # 4. Stub totalram_pages & reclaim_pages_from_list supaya linker tidak error
+          # 5. Stub totalram_pages & reclaim_pages_from_list
           cat << 'EOF' > kernel/compat_fix.c
           #include <linux/export.h>
           #include <linux/mm.h>
@@ -85,7 +104,6 @@ jobs:
           EXPORT_SYMBOL(reclaim_pages_from_list);
           EOF
 
-          # 5. Daftarkan compat_fix.o ke kernel/Makefile
           if ! grep -q "compat_fix.o" kernel/Makefile; then
             echo "obj-y += compat_fix.o" >> kernel/Makefile
           fi
