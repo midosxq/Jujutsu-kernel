@@ -55,25 +55,33 @@ jobs:
           rm clang.tar.gz
           echo "$(pwd)/clang/bin" >> $GITHUB_PATH
 
-      - name: Setup ccache
-        uses: hendrikmuhs/ccache-action@v1.2
-        with:
-          key: ${{ env.KERNEL_DEFCONFIG }}-${{ env.KERNEL_BRANCH }}
-
       - name: Patch source & defconfig
         run: |
           # 1. Matikan SIMPLE_LMK & PROCESS_RECLAIM di defconfig
           sed -i 's/CONFIG_ANDROID_SIMPLE_LMK=y/# CONFIG_ANDROID_SIMPLE_LMK is not set/' arch/arm64/configs/${KERNEL_DEFCONFIG}
           sed -i 's/CONFIG_PROCESS_RECLAIM=y/# CONFIG_PROCESS_RECLAIM is not set/' arch/arm64/configs/${KERNEL_DEFCONFIG}
 
-          # 2. Comment panggilan simple_lmk_mm_freed yang bikin undefined symbol di kernel/fork.c
+          # 2. Comment panggilan simple_lmk_mm_freed di kernel/fork.c
           sed -i 's/simple_lmk_mm_freed(mm);/\/\/ simple_lmk_mm_freed(mm);/g' kernel/fork.c
 
-          # 3. Export alias totalram_pages supaya linker tidak error
-          if ! grep -q "EXPORT_SYMBOL(totalram_pages)" mm/page_alloc.c; then
-            echo "" >> mm/page_alloc.c
-            echo "unsigned long totalram_pages = 0;" >> mm/page_alloc.c
-            echo "EXPORT_SYMBOL(totalram_pages);" >> mm/page_alloc.c
+          # 3. Buat file stub baru supaya totalram_pages & reclaim_pages_from_list PASTI ter-compile
+          cat << 'EOF' > kernel/compat_fix.c
+          #include <linux/export.h>
+          #include <linux/mm.h>
+
+          unsigned long totalram_pages = 0;
+          EXPORT_SYMBOL(totalram_pages);
+
+          unsigned long reclaim_pages_from_list(struct list_head *page_list)
+          {
+              return 0;
+          }
+          EXPORT_SYMBOL(reclaim_pages_from_list);
+          EOF
+
+          # 4. Daftarkan compat_fix.o ke kernel/Makefile agar ikut ter-link ke vmlinux
+          if ! grep -q "compat_fix.o" kernel/Makefile; then
+            echo "obj-y += compat_fix.o" >> kernel/Makefile
           fi
 
       - name: Build Kernel
@@ -86,7 +94,7 @@ jobs:
 
           make -j$(nproc --all) O=out \
             ARCH=${ARCH} \
-            CC="ccache clang" \
+            CC="clang" \
             CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
