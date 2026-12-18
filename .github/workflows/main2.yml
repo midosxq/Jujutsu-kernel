@@ -1,4 +1,4 @@
-name: Build Jujutsu Kernel with KernelSU-Next
+name: Build Jujutsu Kernel No-KSU (Verbose)
 
 on:
   workflow_dispatch:
@@ -49,12 +49,6 @@ jobs:
           /tmp/gcc-aarch64/bin/aarch64-linux-android-gcc --version
           /tmp/gcc-arm/bin/arm-linux-androideabi-gcc --version
 
-      - name: Integrate KernelSU-Next
-        run: |
-          chmod u+x clean.sh
-          bash clean.sh
-          curl -LSs "https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh" | bash
-
       - name: Build kernel
         run: |
           export PATH="/tmp/clang/bin:/tmp/gcc-aarch64/bin:/tmp/gcc-arm/bin:${PATH}"
@@ -67,7 +61,7 @@ jobs:
 
           make O=out ARCH=${ARCH} ${KERNEL_DEFCONFIG}
 
-          echo "Building Jujutsu Kernel with KernelSU-Next..."
+          echo "Building Jujutsu Kernel No-KSU..."
           make -j$(nproc) \
             O=out \
             ARCH=${ARCH} \
@@ -102,7 +96,7 @@ jobs:
 
           cat > anykernel.sh << 'EOF'
           properties() {
-          kernel.string=Jujutsu Kernel for blossom by Nishan Najmal aka kurama9-tails on XDA
+          kernel.string=Jujutsu Kernel No-KSU Verbose for blossom
           do.devicecheck=1
           device.name1=blossom
           device.name2=dandelion
@@ -128,13 +122,11 @@ jobs:
           zip -r9 ../Jujutsu-Kernel-${{ github.sha }}.zip * -x .git README.md *placeholder
 
       - name: Upload AnyKernel package
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: Jujutsu-Kernel-NOKSU
           path: Jujutsu-Kernel-${{ github.sha }}.zip
-          archive: false
           retention-days: 30
-          compression-level: 0
 
       - name: Upload build log
         uses: actions/upload-artifact@v4
