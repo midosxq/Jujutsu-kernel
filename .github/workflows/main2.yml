@@ -57,17 +57,35 @@ jobs:
 
       - name: Patch source & defconfig
         run: |
+          DEFCONFIG="arch/arm64/configs/${KERNEL_DEFCONFIG}"
+
           # 1. Matikan SIMPLE_LMK & PROCESS_RECLAIM
-          sed -i 's/CONFIG_ANDROID_SIMPLE_LMK=y/# CONFIG_ANDROID_SIMPLE_LMK is not set/' arch/arm64/configs/${KERNEL_DEFCONFIG}
-          sed -i 's/CONFIG_PROCESS_RECLAIM=y/# CONFIG_PROCESS_RECLAIM is not set/' arch/arm64/configs/${KERNEL_DEFCONFIG}
+          sed -i 's/CONFIG_ANDROID_SIMPLE_LMK=y/# CONFIG_ANDROID_SIMPLE_LMK is not set/' "$DEFCONFIG"
+          sed -i 's/CONFIG_PROCESS_RECLAIM=y/# CONFIG_PROCESS_RECLAIM is not set/' "$DEFCONFIG"
 
           # 2. Matikan proteksi RO di defconfig
-          sed -i 's/CONFIG_STRICT_KERNEL_RWX=y/# CONFIG_STRICT_KERNEL_RWX is not set/' arch/arm64/configs/${KERNEL_DEFCONFIG}
-          echo "# CONFIG_STRICT_KERNEL_RWX is not set" >> arch/arm64/configs/${KERNEL_DEFCONFIG}
-          echo "# CONFIG_STRICT_MODULE_RWX is not set" >> arch/arm64/configs/${KERNEL_DEFCONFIG}
-          echo "# CONFIG_DEBUG_RODATA is not set" >> arch/arm64/configs/${KERNEL_DEFCONFIG}
+          sed -i 's/CONFIG_STRICT_KERNEL_RWX=y/# CONFIG_STRICT_KERNEL_RWX is not set/' "$DEFCONFIG"
+          sed -i 's/CONFIG_STRICT_MODULE_RWX=y/# CONFIG_STRICT_MODULE_RWX is not set/' "$DEFCONFIG"
+          sed -i 's/CONFIG_DEBUG_RODATA=y/# CONFIG_DEBUG_RODATA is not set/' "$DEFCONFIG"
+          echo "# CONFIG_STRICT_KERNEL_RWX is not set" >> "$DEFCONFIG"
+          echo "# CONFIG_STRICT_MODULE_RWX is not set" >> "$DEFCONFIG"
+          echo "# CONFIG_DEBUG_RODATA is not set" >> "$DEFCONFIG"
 
-          # 3. FORCE BYPASS mark_rodata_ro() langsung di source ARM64 (fix mutlak crash write to RO)
+          # 3. Aktifkan Framebuffer Console (verbose boot text di layar)
+          sed -i 's/# CONFIG_FRAMEBUFFER_CONSOLE is not set/CONFIG_FRAMEBUFFER_CONSOLE=y/' "$DEFCONFIG"
+          sed -i 's/# CONFIG_FRAMEBUFFER_CONSOLE_DETECT_PRIMARY is not set/CONFIG_FRAMEBUFFER_CONSOLE_DETECT_PRIMARY=y/' "$DEFCONFIG"
+          cat << 'EOF' >> "$DEFCONFIG"
+          CONFIG_VT=y
+          CONFIG_VT_CONSOLE=y
+          CONFIG_FRAMEBUFFER_CONSOLE=y
+          CONFIG_FRAMEBUFFER_CONSOLE_DETECT_PRIMARY=y
+          CONFIG_FRAMEBUFFER_CONSOLE_ROTATION=y
+          CONFIG_FONT_SUPPORT=y
+          CONFIG_FONTS=y
+          CONFIG_FONT_8x16=y
+          EOF
+
+          # 4. FORCE BYPASS mark_rodata_ro() langsung di source ARM64
           python3 -c '
           path = "arch/arm64/mm/mmu.c"
           with open(path, "r") as f:
@@ -86,10 +104,10 @@ jobs:
                   f.write(content)
           '
 
-          # 4. Comment panggilan simple_lmk_mm_freed di kernel/fork.c
+          # 5. Comment panggilan simple_lmk_mm_freed di kernel/fork.c
           sed -i 's/simple_lmk_mm_freed(mm);/\/\/ simple_lmk_mm_freed(mm);/g' kernel/fork.c
 
-          # 5. Stub totalram_pages & reclaim_pages_from_list
+          # 6. Stub totalram_pages & reclaim_pages_from_list
           cat << 'EOF' > kernel/compat_fix.c
           #include <linux/export.h>
           #include <linux/mm.h>
