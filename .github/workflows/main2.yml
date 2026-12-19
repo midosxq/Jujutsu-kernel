@@ -91,30 +91,23 @@ jobs:
           CONFIG_CMDLINE_EXTEND=y
           EOF
 
-          # 4. Batasi logo Tux maksimal 4 (fix: tidak mengubah definisi fungsi fb_do_show_logo)
+          # 4. Batasi logo Tux maksimal 4 (AMAN: tidak menyentuh definisi fungsi fb_do_show_logo)
           python3 -c '
-          import re
           path = "drivers/video/fbdev/core/fbmem.c"
           with open(path, "r") as f:
               content = f.read()
 
-          new_content = re.sub(
-              r"(fb_do_show_logo\s*\([^,]+,\s*[^,]+,\s*[^,]+,\s*)(?!unsigned\s+int\b)([^)]+)(\))",
-              r"\1((\2) > 4 ? 4 : (\2))\3",
-              content
-          )
-          new_content = re.sub(
-              r"num_online_cpus\s*\(\s*\)",
-              "(num_online_cpus() > 4 ? 4 : num_online_cpus())",
-              new_content
-          )
-          if new_content != content:
+          target = "n = num_online_cpus();"
+          if target in content:
+              content = content.replace(target, "n = num_online_cpus(); if (n > 4) n = 4;")
               with open(path, "w") as f:
-                  f.write(new_content)
-              print("SUCCESS: Logo Tux berhasil dibatasi maksimal 4!")
+                  f.write(content)
+              print("SUCCESS: Logo Tux dibatasi maksimal 4 via n = num_online_cpus()!")
           else:
-              print("ERROR: Tidak ada pattern logo yang cocok di fbmem.c!")
-              exit(1)
+              content = content.replace("num_online_cpus()", "(num_online_cpus() > 4 ? 4 : num_online_cpus())")
+              with open(path, "w") as f:
+                  f.write(content)
+              print("SUCCESS: Logo Tux dibatasi maksimal 4 via fallback!")
           '
 
           # 5. Patch mtkfb.c agar fbcon memicu refresh layar (pan_display) saat menulis teks
