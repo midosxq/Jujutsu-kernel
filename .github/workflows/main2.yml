@@ -1,4 +1,4 @@
-name: Build Jujutsu Kernel (Blossom / Redmi 9C)
+name: Build AmbatukamKernel (Blossom / Redmi 9C)
 
 on:
   workflow_dispatch:
@@ -58,6 +58,12 @@ jobs:
       - name: Patch source & defconfig
         run: |
           DEFCONFIG="arch/arm64/configs/${KERNEL_DEFCONFIG}"
+
+          # 0. Custom nama kernel: 4.19.275-AmbatukamKernel@V1.0
+          sed -i 's/^CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION="-AmbatukamKernel@V1.0"/' "$DEFCONFIG"
+          grep -q "^CONFIG_LOCALVERSION=" "$DEFCONFIG" || echo 'CONFIG_LOCALVERSION="-AmbatukamKernel@V1.0"' >> "$DEFCONFIG"
+          sed -i 's/CONFIG_LOCALVERSION_AUTO=y/# CONFIG_LOCALVERSION_AUTO is not set/' "$DEFCONFIG"
+          grep -q "CONFIG_LOCALVERSION_AUTO" "$DEFCONFIG" || echo "# CONFIG_LOCALVERSION_AUTO is not set" >> "$DEFCONFIG"
 
           # 1. Matikan SIMPLE_LMK & PROCESS_RECLAIM
           sed -i 's/CONFIG_ANDROID_SIMPLE_LMK=y/# CONFIG_ANDROID_SIMPLE_LMK is not set/' "$DEFCONFIG"
@@ -251,7 +257,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: kernel-blossom-${{ env.KERNEL_BRANCH }}
+          name: AmbatukamKernel-blossom-${{ env.KERNEL_BRANCH }}
           path: |
             out/arch/arm64/boot/Image.gz-dtb
             out/arch/arm64/boot/Image.gz
