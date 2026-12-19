@@ -91,7 +91,7 @@ jobs:
           CONFIG_CMDLINE_EXTEND=y
           EOF
 
-          # 4. Batasi logo Tux maksimal 4 (ganti angka 4 ke 2 kalau mau 2 Tux)
+          # 4. Batasi logo Tux maksimal 4 (fix: tidak mengubah definisi fungsi fb_do_show_logo)
           python3 -c '
           import re
           path = "drivers/video/fbdev/core/fbmem.c"
@@ -99,7 +99,7 @@ jobs:
               content = f.read()
 
           new_content = re.sub(
-              r"(fb_do_show_logo\s*\([^,]+,\s*[^,]+,\s*[^,]+,\s*)([^)]+)(\))",
+              r"(fb_do_show_logo\s*\([^,]+,\s*[^,]+,\s*[^,]+,\s*)(?!unsigned\s+int\b)([^)]+)(\))",
               r"\1((\2) > 4 ? 4 : (\2))\3",
               content
           )
