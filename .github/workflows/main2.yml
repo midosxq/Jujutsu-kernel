@@ -71,7 +71,7 @@ jobs:
           echo "# CONFIG_STRICT_MODULE_RWX is not set" >> "$DEFCONFIG"
           echo "# CONFIG_DEBUG_RODATA is not set" >> "$DEFCONFIG"
 
-          # 3. Aktifkan Framebuffer Console, Logo Tux, & CMDLINE_EXTEND
+          # 3. Aktifkan 4 Logo Tux + Verbose Log (fbcon=nodefer + VGA8x16)
           sed -i 's/# CONFIG_FRAMEBUFFER_CONSOLE is not set/CONFIG_FRAMEBUFFER_CONSOLE=y/' "$DEFCONFIG"
           sed -i 's/# CONFIG_FRAMEBUFFER_CONSOLE_DETECT_PRIMARY is not set/CONFIG_FRAMEBUFFER_CONSOLE_DETECT_PRIMARY=y/' "$DEFCONFIG"
           sed -i 's/# CONFIG_LOGO is not set/CONFIG_LOGO=y/' "$DEFCONFIG"
@@ -87,27 +87,114 @@ jobs:
           CONFIG_FONT_8x16=y
           CONFIG_LOGO=y
           CONFIG_LOGO_LINUX_CLUT224=y
-          CONFIG_CMDLINE="console=tty0 fbcon=map:0 loglevel=8 ignore_loglevel"
+          CONFIG_CMDLINE="console=tty0 fbcon=map:0 fbcon=nodefer fbcon=font:VGA8x16 loglevel=8 ignore_loglevel"
           CONFIG_CMDLINE_EXTEND=y
           EOF
 
           # 4. Batasi logo Tux maksimal 4 (ganti angka 4 ke 2 kalau mau 2 Tux)
           python3 -c '
+          import re
           path = "drivers/video/fbdev/core/fbmem.c"
           with open(path, "r") as f:
               content = f.read()
-          old = "fb_do_show_logo(info, &image, rotate, num);"
-          new = "fb_do_show_logo(info, &image, rotate, (num > 4) ? 4 : num);"
-          if old in content:
-              content = content.replace(old, new)
+
+          new_content = re.sub(
+              r"(fb_do_show_logo\s*\([^,]+,\s*[^,]+,\s*[^,]+,\s*)([^)]+)(\))",
+              r"\1((\2) > 4 ? 4 : (\2))\3",
+              content
+          )
+          new_content = re.sub(
+              r"num_online_cpus\s*\(\s*\)",
+              "(num_online_cpus() > 4 ? 4 : num_online_cpus())",
+              new_content
+          )
+          if new_content != content:
               with open(path, "w") as f:
-                  f.write(content)
-              print("SUCCESS: Logo Tux dibatasi maksimal 4!")
+                  f.write(new_content)
+              print("SUCCESS: Logo Tux berhasil dibatasi maksimal 4!")
           else:
-              print("WARN: Baris fb_do_show_logo tidak ditemukan")
+              print("ERROR: Tidak ada pattern logo yang cocok di fbmem.c!")
+              exit(1)
           '
 
-          # 5. FORCE BYPASS mark_rodata_ro() langsung di source ARM64
+          # 5. Patch mtkfb.c agar fbcon memicu refresh layar (pan_display) saat menulis teks
+          python3 -c '
+          import re, os
+
+          path = "drivers/misc/mediatek/video/mt6765/videox/mtkfb.c"
+          if not os.path.exists(path):
+              print(f"ERROR: File {path} tidak ditemukan!")
+              exit(1)
+
+          with open(path, "r") as f:
+              content = f.read()
+
+          if "mtkfb_fbcon_trigger_refresh" in content:
+              print("INFO: Patch mtkfb_fbcon_trigger_refresh sudah terpasang.")
+              exit(0)
+
+          if "cfb_imageblit" in content:
+              prefix = "cfb"
+          elif "sys_imageblit" in content:
+              prefix = "sys"
+          else:
+              print("ERROR: Tidak menemukan cfb_imageblit maupun sys_imageblit di mtkfb.c!")
+              exit(1)
+
+          wrapper_code = f"""
+#include <linux/jiffies.h>
+
+static unsigned long fbcon_last_refresh;
+
+static void mtkfb_fbcon_trigger_refresh(struct fb_info *info)
+{{
+\tif (in_atomic() || irqs_disabled())
+\t\treturn;
+\tif (time_before(jiffies, fbcon_last_refresh + msecs_to_jiffies(33)))
+\t\treturn;
+\tfbcon_last_refresh = jiffies;
+\tif (info && info->fbops && info->fbops->fb_pan_display)
+\t\tinfo->fbops->fb_pan_display(&info->var, info);
+}}
+
+static void mtkfb_fillrect(struct fb_info *info, const struct fb_fillrect *rect)
+{{
+\t{prefix}_fillrect(info, rect);
+\tmtkfb_fbcon_trigger_refresh(info);
+}}
+
+static void mtkfb_copyarea(struct fb_info *info, const struct fb_copyarea *region)
+{{
+\t{prefix}_copyarea(info, region);
+\tmtkfb_fbcon_trigger_refresh(info);
+}}
+
+static void mtkfb_imageblit(struct fb_info *info, const struct fb_image *image)
+{{
+\t{prefix}_imageblit(info, image);
+\tmtkfb_fbcon_trigger_refresh(info);
+}}
+
+"""
+
+          ops_match = re.search(r"static\s+struct\s+fb_ops\s+mtkfb_ops\s*=", content)
+          if not ops_match:
+              print("ERROR: Tidak menemukan definisi mtkfb_ops!")
+              exit(1)
+
+          idx = ops_match.start()
+          new_content = content[:idx] + wrapper_code + content[idx:]
+
+          new_content = re.sub(rf"(\.fb_fillrect\s*=\s*){prefix}_fillrect\b", r"\1mtkfb_fillrect", new_content)
+          new_content = re.sub(rf"(\.fb_copyarea\s*=\s*){prefix}_copyarea\b", r"\1mtkfb_copyarea", new_content)
+          new_content = re.sub(rf"(\.fb_imageblit\s*=\s*){prefix}_imageblit\b", r"\1mtkfb_imageblit", new_content)
+
+          with open(path, "w") as f:
+              f.write(new_content)
+          print(f"SUCCESS: mtkfb_fbcon_trigger_refresh berhasil di-patch menggunakan {prefix}_*!")
+          '
+
+          # 6. FORCE BYPASS mark_rodata_ro() langsung di source ARM64
           python3 -c '
           path = "arch/arm64/mm/mmu.c"
           with open(path, "r") as f:
@@ -126,10 +213,10 @@ jobs:
                   f.write(content)
           '
 
-          # 6. Comment panggilan simple_lmk_mm_freed di kernel/fork.c
+          # 7. Comment panggilan simple_lmk_mm_freed di kernel/fork.c
           sed -i 's/simple_lmk_mm_freed(mm);/\/\/ simple_lmk_mm_freed(mm);/g' kernel/fork.c
 
-          # 7. Stub totalram_pages & reclaim_pages_from_list
+          # 8. Stub totalram_pages & reclaim_pages_from_list
           cat << 'EOF' > kernel/compat_fix.c
           #include <linux/export.h>
           #include <linux/mm.h>
@@ -149,29 +236,3 @@ jobs:
           fi
 
       - name: Build Kernel
-        run: |
-          export KBUILD_BUILD_USER="idoxzci"
-          export KBUILD_BUILD_HOST="github-actions"
-
-          make O=out ARCH=${ARCH} ${KERNEL_DEFCONFIG}
-          make O=out ARCH=${ARCH} olddefconfig
-
-          make -j$(nproc --all) O=out \
-            ARCH=${ARCH} \
-            CC="clang" \
-            CLANG_TRIPLE=aarch64-linux-gnu- \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
-            LLVM=1 \
-            LLVM_IAS=1
-
-      - name: Upload Kernel Image
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: kernel-blossom-${{ env.KERNEL_BRANCH }}
-          path: |
-            out/arch/arm64/boot/Image.gz-dtb
-            out/arch/arm64/boot/Image.gz
-            out/arch/arm64/boot/Image
-          if-no-files-found: warn
