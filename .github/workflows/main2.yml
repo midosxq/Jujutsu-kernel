@@ -141,41 +141,43 @@ jobs:
               print("ERROR: Tidak menemukan cfb_imageblit maupun sys_imageblit di mtkfb.c!")
               exit(1)
 
-          wrapper_code = f"""
-#include <linux/jiffies.h>
-
-static unsigned long fbcon_last_refresh;
-
-static void mtkfb_fbcon_trigger_refresh(struct fb_info *info)
-{{
-\tif (in_atomic() || irqs_disabled())
-\t\treturn;
-\tif (time_before(jiffies, fbcon_last_refresh + msecs_to_jiffies(33)))
-\t\treturn;
-\tfbcon_last_refresh = jiffies;
-\tif (info && info->fbops && info->fbops->fb_pan_display)
-\t\tinfo->fbops->fb_pan_display(&info->var, info);
-}}
-
-static void mtkfb_fillrect(struct fb_info *info, const struct fb_fillrect *rect)
-{{
-\t{prefix}_fillrect(info, rect);
-\tmtkfb_fbcon_trigger_refresh(info);
-}}
-
-static void mtkfb_copyarea(struct fb_info *info, const struct fb_copyarea *region)
-{{
-\t{prefix}_copyarea(info, region);
-\tmtkfb_fbcon_trigger_refresh(info);
-}}
-
-static void mtkfb_imageblit(struct fb_info *info, const struct fb_image *image)
-{{
-\t{prefix}_imageblit(info, image);
-\tmtkfb_fbcon_trigger_refresh(info);
-}}
-
-"""
+          lines = [
+              "",
+              "#include <linux/jiffies.h>",
+              "",
+              "static unsigned long fbcon_last_refresh;",
+              "",
+              "static void mtkfb_fbcon_trigger_refresh(struct fb_info *info)",
+              "{",
+              "\tif (in_atomic() || irqs_disabled())",
+              "\t\treturn;",
+              "\tif (time_before(jiffies, fbcon_last_refresh + msecs_to_jiffies(33)))",
+              "\t\treturn;",
+              "\tfbcon_last_refresh = jiffies;",
+              "\tif (info && info->fbops && info->fbops->fb_pan_display)",
+              "\t\tinfo->fbops->fb_pan_display(&info->var, info);",
+              "}",
+              "",
+              "static void mtkfb_fillrect(struct fb_info *info, const struct fb_fillrect *rect)",
+              "{",
+              f"\t{prefix}_fillrect(info, rect);",
+              "\tmtkfb_fbcon_trigger_refresh(info);",
+              "}",
+              "",
+              "static void mtkfb_copyarea(struct fb_info *info, const struct fb_copyarea *region)",
+              "{",
+              f"\t{prefix}_copyarea(info, region);",
+              "\tmtkfb_fbcon_trigger_refresh(info);",
+              "}",
+              "",
+              "static void mtkfb_imageblit(struct fb_info *info, const struct fb_image *image)",
+              "{",
+              f"\t{prefix}_imageblit(info, image);",
+              "\tmtkfb_fbcon_trigger_refresh(info);",
+              "}",
+              "",
+          ]
+          wrapper_code = "\n".join(lines) + "\n"
 
           ops_match = re.search(r"static\s+struct\s+fb_ops\s+mtkfb_ops\s*=", content)
           if not ops_match:
@@ -236,3 +238,29 @@ static void mtkfb_imageblit(struct fb_info *info, const struct fb_image *image)
           fi
 
       - name: Build Kernel
+        run: |
+          export KBUILD_BUILD_USER="idoxzci"
+          export KBUILD_BUILD_HOST="github-actions"
+
+          make O=out ARCH=${ARCH} ${KERNEL_DEFCONFIG}
+          make O=out ARCH=${ARCH} olddefconfig
+
+          make -j$(nproc --all) O=out \
+            ARCH=${ARCH} \
+            CC="clang" \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            LLVM=1 \
+            LLVM_IAS=1
+
+      - name: Upload Kernel Image
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-blossom-${{ env.KERNEL_BRANCH }}
+          path: |
+            out/arch/arm64/boot/Image.gz-dtb
+            out/arch/arm64/boot/Image.gz
+            out/arch/arm64/boot/Image
+          if-no-files-found: warn
